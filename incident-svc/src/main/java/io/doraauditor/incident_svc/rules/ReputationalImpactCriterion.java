@@ -4,15 +4,18 @@ import io.doraauditor.incident_svc.dto.IncidentRequest;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
- * RTS (EU 2024/1772) Article 6: Reputational impact.
+ * RTS (EU 2024/1772) Article 2 &amp; Article 9(2): Reputational impact.
  * <p>
- * Triggered by external visibility, media reporting, or regulatory/client complaints that damage
- * the financial entity's public trust or brand standing.
+ * Triggered when any condition in Article 2(a)–(d) is fulfilled: media coverage, repetitive
+ * complaints from clients/counterparts, inability to meet regulatory requirements, or material
+ * loss of clients or financial counterparts.
  * </p>
  */
 @Component
-@Order(6)
+@Order(2)
 public class ReputationalImpactCriterion implements RegulatoryCriterion {
 
     /**
@@ -28,17 +31,22 @@ public class ReputationalImpactCriterion implements RegulatoryCriterion {
      */
     @Override
     public String description() {
-        return "Incident caused external media exposure or supervisory reputational harm";
+        return "Reputational impact condition met under RTS Art. 2(a)-(d) / Art. 9(2)";
     }
 
     /**
-     * Evaluates whether reputational damage was incurred as a result of the incident.
-     *
-     * @param request the incident intake request
-     * @return {@code true} if {@link IncidentRequest#reputationalImpact()} is {@code Boolean.TRUE}
+     * {@inheritDoc}
      */
     @Override
     public boolean isTriggered(IncidentRequest request) {
         return Boolean.TRUE.equals(request.reputationalImpact());
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> missingFields(IncidentRequest request) {
+        return request.reputationalImpact() == null ? List.of("reputationalImpact") : List.of();
     }
 }

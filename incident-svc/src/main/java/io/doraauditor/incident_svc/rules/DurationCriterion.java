@@ -4,17 +4,27 @@ import io.doraauditor.incident_svc.dto.IncidentRequest;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * RTS (EU 2024/1772) Article 4: Duration and downtime.
+ * RTS (EU 2024/1772) Article 3 &amp; Article 9(3): Duration and service downtime.
  * <p>
- * Triggered when service downtime or severe degradation of an ICT service exceeds 2 hours (120 minutes).
+ * Counts as a single materiality threshold under Article 8(1)(b) when either condition is met:
+ * <ul>
+ *   <li>Art. 9(3)(a): total incident duration exceeds 24 hours (1,440 minutes)</li>
+ *   <li>Art. 9(3)(b): service downtime exceeds 2 hours (120 minutes) for critical or important functions</li>
+ * </ul>
  * </p>
  */
 @Component
-@Order(4)
+@Order(3)
 public class DurationCriterion implements RegulatoryCriterion {
 
-    /** Regulatory downtime threshold: 120 minutes (2 hours). */
+    /** RTS Art. 9(3)(a): 1,440 minutes (24 hours) total incident duration. */
+    public static final long INCIDENT_DURATION_MINUTES_THRESHOLD = 1_440L;
+
+    /** RTS Art. 9(3)(b): 120 minutes (2 hours) service downtime. */
     public static final long DOWNTIME_MINUTES_THRESHOLD = 120L;
 
     /**
@@ -22,7 +32,7 @@ public class DurationCriterion implements RegulatoryCriterion {
      */
     @Override
     public String criterionCode() {
-        return "DOWNTIME_EXCEEDS_2_HOURS";
+        return "DURATION_OR_DOWNTIME_EXCEEDED";
     }
 
     /**
@@ -30,18 +40,47 @@ public class DurationCriterion implements RegulatoryCriterion {
      */
     @Override
     public String description() {
-        return "Downtime or severe service degradation exceeds 120 minutes";
+        return "Incident duration exceeds 24 hours or service downtime exceeds 2 hours (RTS Art. 3 / Art. 9(3))";
     }
 
     /**
-     * Evaluates whether service disruption duration exceeds the 2-hour threshold.
-     *
-     * @param request the incident intake request containing duration metrics
-     * @return {@code true} if {@link IncidentRequest#durationMinutes()} is strictly greater than 120 minutes
+     * {@inheritDoc}
      */
     @Override
     public boolean isTriggered(IncidentRequest request) {
-        return request.durationMinutes() != null
-                && request.durationMinutes() > DOWNTIME_MINUTES_THRESHOLD;
+        return !triggeredCodes(request).isEmpty();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> triggeredCodes(IncidentRequest request) {
+        List<String> codes = new ArrayList<>();
+        if (request.durationMinutes() != null && request.durationMinutes() > INCIDENT_DURATION_MINUTES_THRESHOLD) {
+            codes.add("DURATION_EXCEEDS_24_HOURS");
+        }
+        if (request.serviceDowntimeMinutes() != null && request.serviceDowntimeMinutes() > DOWNTIME_MINUTES_THRESHOLD) {
+            codes.add("DOWNTIME_EXCEEDS_2_HOURS");
+        }
+        return codes;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> missingFields(IncidentRequest request) {
+        if (isTriggered(request)) {
+            return List.of();
+        }
+        List<String> missing = new ArrayList<>();
+        if (request.durationMinutes() == null) {
+            missing.add("durationMinutes");
+        }
+        if (request.serviceDowntimeMinutes() == null) {
+            missing.add("serviceDowntimeMinutes");
+        }
+        return missing;
     }
 }

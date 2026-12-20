@@ -4,18 +4,19 @@ import io.doraauditor.incident_svc.dto.IncidentRequest;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
- * RTS (EU 2024/1772) Article 7: Geographical spread.
+ * RTS (EU 2024/1772) Article 4 &amp; Article 9(4): Geographical spread.
  * <p>
- * Triggered when the incident impacts operations, clients, or market infrastructures
- * across 2 or more EU Member States.
+ * Triggered when the incident has or is assessed to have an impact in 2 or more EU Member States.
  * </p>
  */
 @Component
-@Order(7)
+@Order(4)
 public class GeographicSpreadCriterion implements RegulatoryCriterion {
 
-    /** Regulatory cross-border threshold: 2 EU Member States. */
+    /** RTS Art. 9(4): 2 EU Member States. */
     public static final int GEOGRAPHIC_SPREAD_THRESHOLD = 2;
 
     /**
@@ -31,18 +32,23 @@ public class GeographicSpreadCriterion implements RegulatoryCriterion {
      */
     @Override
     public String description() {
-        return "Incident impacts services in 2 or more EU Member States";
+        return "Incident impacts 2 or more EU Member States (RTS Art. 4 / Art. 9(4))";
     }
 
     /**
-     * Evaluates whether the cross-border geographic spread threshold is breached.
-     *
-     * @param request the incident intake request containing geographic spread count
-     * @return {@code true} if {@link IncidentRequest#geographicSpreadCount()} &ge; 2
+     * {@inheritDoc}
      */
     @Override
     public boolean isTriggered(IncidentRequest request) {
         return request.geographicSpreadCount() != null
                 && request.geographicSpreadCount() >= GEOGRAPHIC_SPREAD_THRESHOLD;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> missingFields(IncidentRequest request) {
+        return request.geographicSpreadCount() == null ? List.of("geographicSpreadCount") : List.of();
     }
 }

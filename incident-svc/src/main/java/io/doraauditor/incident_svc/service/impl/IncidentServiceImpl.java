@@ -56,9 +56,11 @@ public class IncidentServiceImpl implements IncidentService {
      *       throws an {@link IdempotencyConflictException}.</li>
      *   <li>Checks for duplicate source events using {@code (source, sourceEventId)} to guard against unkeyed retries.</li>
      *   <li>Evaluates the incident against RTS (EU 2024/1772) specification criteria via {@link RtsClassificationEngine}.</li>
-     *   <li>If classified as MAJOR, computes the statutory dual-deadline:
-     *       {@code deadline = min(classifiedAt + 4 hours, awarenessAt + 24 hours)}.</li>
-     *   <li>Persists the new {@link Incident} entity in {@link IncidentStatus#CLASSIFIED} state with version 0.</li>
+     *   <li>If classified as MAJOR, computes the statutory initial notification deadline per
+     *       RTS (EU) 2025/301 Art. 5(1)–(2): {@code min(classifiedAt + 4h, awarenessAt + 24h)} when
+     *       classified within 24h of awareness, or {@code classifiedAt + 4h} if classified later.</li>
+     *   <li>Persists the new {@link Incident} entity in {@link IncidentStatus#CLASSIFIED} state (leaving
+     *       {@code version} {@code null} so Spring Data JPA calls {@code persist()} and Hibernate sets version 0).</li>
      *   <li>Caches the response payload in the {@code incident.idempotency_key} table with a 24-hour expiration TTL.</li>
      * </ol>
      * </p>
@@ -113,7 +115,7 @@ public class IncidentServiceImpl implements IncidentService {
                 classification.isMajor(), classification.reason());
 
         // -------------------------------------------------------------
-        // Step 4: Statutory Dual-Clock Deadline Calculation (DORA Art. 19)
+        // Step 4: Statutory Initial Notification Deadline (RTS 2025/301 Art. 5(1)-(2))
         // -------------------------------------------------------------
         Instant now = Instant.now();
         Instant awarenessAt = request.awarenessAt();
@@ -122,14 +124,17 @@ public class IncidentServiceImpl implements IncidentService {
         Long countdownMinutes = null;
 
         if (classification.isMajor()) {
-            // Clock 1: Initial notification due <= 4 hours from classification
+            // Clock 1: Initial notification due <= 4 hours from classification (Art. 5(1)(a))
             Instant clock1_4h = classifiedAt.plus(Duration.ofHours(4));
 
-            // Clock 2: Must be submitted <= 24 hours from initial awareness
+            // Clock 2: No later than 24 hours from initial awareness (Art. 5(1)(a))
             Instant clock2_24h = awarenessAt.plus(Duration.ofHours(24));
 
-            // Strictest (earliest) statutory cutoff applies
-            deadline = clock1_4h.isBefore(clock2_24h) ? clock1_4h : clock2_24h;
+            // RTS (EU) 2025/301 Art. 5(2): if classified more than 24h after awareness,
+            // deadline is 4h from classification rather than the already-elapsed 24h cap.
+            deadline = !classifiedAt.isBefore(clock2_24h)
+                    ? clock1_4h
+                    : (clock1_4h.isBefore(clock2_24h) ? clock1_4h : clock2_24h);
             countdownMinutes = Math.max(0, Duration.between(now, deadline).toMinutes());
 
             log.info("Statutory 4h/24h clocks armed: deadline={}, countdownMinutes={}", deadline, countdownMinutes);
@@ -153,7 +158,6 @@ public class IncidentServiceImpl implements IncidentService {
                 .severityHint(request.severityHint())
                 .rawLogsRef(request.rawLogsRef())
                 .status(IncidentStatus.CLASSIFIED)
-                .version(0L)
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
@@ -173,6 +177,8 @@ public class IncidentServiceImpl implements IncidentService {
                 incident.getStatus().name(),
                 incident.getVersion(),
                 incident.getIsMajor(),
+                classification.requiresHumanReview(),
+                classification.missingFields(),
                 classification.reason(),
                 classification.criteriaMet(),
                 incident.getDetectedAt(),
@@ -325,6 +331,8 @@ public class IncidentServiceImpl implements IncidentService {
                     cached.status(),
                     cached.version(),
                     cached.isMajor(),
+                    cached.requiresHumanReview(),
+                    cached.missingFields() != null ? cached.missingFields() : List.of(),
                     cached.classificationReason(),
                     cached.criteriaMet(),
                     cached.detectedAt(),
@@ -363,6 +371,8 @@ public class IncidentServiceImpl implements IncidentService {
                 incident.getStatus().name(),
                 incident.getVersion(),
                 incident.getIsMajor(),
+                false,
+                List.of(),
                 reason,
                 List.of(),
                 incident.getDetectedAt(),

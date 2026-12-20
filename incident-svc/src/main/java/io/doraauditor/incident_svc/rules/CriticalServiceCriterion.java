@@ -4,16 +4,17 @@ import io.doraauditor.incident_svc.dto.IncidentRequest;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
- * RTS (EU 2024/1772) Article 1: Criticality of the services affected.
+ * RTS (EU 2024/1772) Article 6: Criticality of the services affected.
  * <p>
- * Evaluates whether the ICT incident impacts a critical or important function (CIF) of the financial entity.
- * Serves as the mandatory primary gatekeeper: under RTS Article 9, an incident cannot be classified as MAJOR
- * unless a critical function is impacted.
+ * Mandatory gatekeeper under Article 8(1): an incident cannot be classified as MAJOR unless
+ * it affects critical services (critical or important functions).
  * </p>
  */
 @Component
-@Order(1)
+@Order(6)
 public class CriticalServiceCriterion implements RegulatoryCriterion {
 
     /**
@@ -29,14 +30,11 @@ public class CriticalServiceCriterion implements RegulatoryCriterion {
      */
     @Override
     public String description() {
-        return "Critical or important function of the financial entity is impacted";
+        return "Critical services / critical or important function impacted (RTS Art. 6 gatekeeper)";
     }
 
     /**
-     * Determines whether the requested incident affects a critical service function.
-     *
-     * @param request the incoming incident intake request
-     * @return {@code true} if {@link IncidentRequest#isCriticalService()} is {@code Boolean.TRUE}, {@code false} otherwise
+     * {@inheritDoc}
      */
     @Override
     public boolean isTriggered(IncidentRequest request) {
@@ -44,8 +42,16 @@ public class CriticalServiceCriterion implements RegulatoryCriterion {
     }
 
     /**
-     * Returns {@code false} because critical service criticality acts as a prerequisite gatekeeper,
-     * not as a secondary materiality threshold under RTS Article 9.
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> missingFields(IncidentRequest request) {
+        return request.isCriticalService() == null ? List.of("isCriticalService") : List.of();
+    }
+
+    /**
+     * Returns {@code false} because critical service criticality acts as the Article 8(1) prerequisite
+     * gatekeeper, not as a materiality threshold under Article 9(1)–(6).
      *
      * @return {@code false}
      */

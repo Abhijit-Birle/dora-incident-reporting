@@ -8,14 +8,22 @@ import java.util.List;
 
 /**
  * Composite evaluator implementing the major incident classification formula under
- * Commission Delegated Regulation (EU) 2024/1772 (RTS) Article 9.
- *
- * Formula:
- * An incident is classified as MAJOR if:
- * 1. Critical service is affected (Art. 1 gatekeeper), AND
- * 2. EITHER:
- *    a) Data integrity / data loss is compromised (Art. 5), OR
- *    b) At least 2 materiality threshold criteria are met (Arts. 2, 3, 4, 6, 7).
+ * Commission Delegated Regulation (EU) 2024/1772 (RTS) Article 8(1).
+ * <p>
+ * An ICT-related incident is classified as MAJOR if and only if:
+ * <ol>
+ *   <li>Critical services are affected (Art. 6 gatekeeper), AND</li>
+ *   <li>Either:
+ *     <ul>
+ *       <li>Art. 8(1)(a): Art. 9(5)(b) is met (successful, malicious, and unauthorised access that may result in data losses), OR</li>
+ *       <li>Art. 8(1)(b): at least 2 materiality thresholds under Art. 9(1)–(6) are met (including Art. 9(5)(a) data losses as one threshold).</li>
+ *     </ul>
+ *   </li>
+ * </ol>
+ * When critical services are affected (or unknown) and the incident is not already definitively MAJOR,
+ * any missing ({@code null}) regulatory metric sets {@code requiresHumanReview = true} instead of
+ * silently treating missing data as non-major.
+ * </p>
  */
 @Component
 public class RtsClassificationEngine {
@@ -32,73 +40,98 @@ public class RtsClassificationEngine {
     }
 
     /**
-     * Evaluates an incoming incident request against all registered RTS criteria using the Article 9 composite logic.
-     * <p>
-     * An incident is classified as MAJOR if and only if:
-     * <ol>
-     *   <li>A critical or important function is affected (Article 1 gatekeeper), AND</li>
-     *   <li>Either:
-     *     <ul>
-     *       <li>Data integrity, confidentiality, or authenticity is compromised (Article 5), OR</li>
-     *       <li>At least 2 secondary materiality thresholds are met (Articles 2, 3, 4, 6, 7).</li>
-     *     </ul>
-     *   </li>
-     * </ol>
-     * </p>
+     * Evaluates an incoming incident request against all registered RTS criteria using the Article 8(1) formula.
      *
      * @param request the incident intake request containing telemetry, impact figures, and criticality flags
-     * @return {@link ClassificationResult} detailing whether the incident is major, the rationale, and criteria met
+     * @return {@link ClassificationResult} with classification decision, rationale, triggered codes, and human-review status
      */
     public ClassificationResult evaluate(IncidentRequest request) {
         List<String> criteriaMet = new ArrayList<>();
+        List<String> missingFields = new ArrayList<>();
         int materialityCount = 0;
         boolean criticalServiceAffected = false;
-        boolean dataIntegrityImpacted = false;
+        boolean standaloneMajorTrigger = false;
 
         for (RegulatoryCriterion criterion : criteria) {
-            if (criterion.isTriggered(request)) {
-                criteriaMet.add(criterion.criterionCode());
+            missingFields.addAll(criterion.missingFields(request));
 
-                if (criterion instanceof CriticalServiceCriterion) {
-                    criticalServiceAffected = true;
-                } else if (criterion instanceof DataIntegrityCriterion) {
-                    dataIntegrityImpacted = true;
-                    materialityCount++;
-                } else if (criterion.isMaterialityThreshold()) {
+            List<String> codes = criterion.triggeredCodes(request);
+            if (!codes.isEmpty()) {
+                criteriaMet.addAll(codes);
+            }
+
+            if (criterion instanceof CriticalServiceCriterion) {
+                criticalServiceAffected = criterion.isTriggered(request);
+            } else {
+                if (criterion.isStandaloneMajorTrigger(request)) {
+                    standaloneMajorTrigger = true;
+                }
+                if (criterion.isMaterialityThreshold() && criterion.isTriggered(request)) {
                     materialityCount++;
                 }
             }
         }
 
-        // Decision logic under RTS 2024/1772
-        if (!criticalServiceAffected) {
+        if (request.isCriticalService() == null) {
             return new ClassificationResult(
                     false,
-                    "Classified as NON-MAJOR: Affected service is not designated as a critical or important function.",
-                    criteriaMet
+                    "REQUIRES HUMAN REVIEW: Critical service flag (RTS Art. 6) is missing; cannot determine major classification.",
+                    criteriaMet,
+                    true,
+                    missingFields
             );
         }
 
-        if (dataIntegrityImpacted) {
+        if (!criticalServiceAffected) {
+            return new ClassificationResult(
+                    false,
+                    "Classified as NON-MAJOR under RTS Art. 8(1): Affected service is not designated as a critical service (Art. 6).",
+                    criteriaMet,
+                    false,
+                    missingFields
+            );
+        }
+
+        if (standaloneMajorTrigger) {
             return new ClassificationResult(
                     true,
-                    "Classified as MAJOR under DORA RTS Art. 9: Critical service affected with data loss/integrity compromise.",
-                    criteriaMet
+                    "Classified as MAJOR under DORA RTS Art. 8(1)(a) & Art. 9(5)(b): Critical service affected with successful, malicious, and unauthorised access that may result in data losses.",
+                    criteriaMet,
+                    false,
+                    missingFields
             );
         }
 
         if (materialityCount >= 2) {
             return new ClassificationResult(
                     true,
-                    String.format("Classified as MAJOR under DORA RTS Art. 9: Critical service affected with %d materiality thresholds met.", materialityCount),
-                    criteriaMet
+                    String.format("Classified as MAJOR under DORA RTS Art. 8(1)(b): Critical service affected with %d materiality thresholds met.", materialityCount),
+                    criteriaMet,
+                    false,
+                    missingFields
+            );
+        }
+
+        if (!missingFields.isEmpty()) {
+            return new ClassificationResult(
+                    false,
+                    String.format(
+                            "REQUIRES HUMAN REVIEW: Critical service affected, %d of required 2 materiality thresholds confirmed, and regulatory data is missing for %s.",
+                            materialityCount,
+                            missingFields
+                    ),
+                    criteriaMet,
+                    true,
+                    missingFields
             );
         }
 
         return new ClassificationResult(
                 false,
-                String.format("Classified as NON-MAJOR: Critical service affected but only %d of required 2 materiality thresholds met.", materialityCount),
-                criteriaMet
+                String.format("Classified as NON-MAJOR under RTS Art. 8(1): Critical service affected but only %d of required 2 materiality thresholds met.", materialityCount),
+                criteriaMet,
+                false,
+                List.of()
         );
     }
 }

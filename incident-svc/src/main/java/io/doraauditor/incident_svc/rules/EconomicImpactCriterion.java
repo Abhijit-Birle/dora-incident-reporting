@@ -5,19 +5,21 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
- * RTS (EU 2024/1772) Article 3: Economic impact.
+ * RTS (EU 2024/1772) Article 7 &amp; Article 9(6): Economic impact.
  * <p>
- * Triggered when direct financial losses, remediation costs, or transactional values impacted
- * exceed the statutory materiality threshold of &euro;100,000.
+ * Triggered when gross direct and indirect <b>costs and losses</b> incurred by the financial entity
+ * exceed or are likely to exceed EUR 100,000. Transaction volume is <em>excluded</em> from this
+ * threshold (transaction impact is evaluated separately under Article 1 / Article 9(1)(d)–(e)).
  * </p>
  */
 @Component
-@Order(3)
+@Order(7)
 public class EconomicImpactCriterion implements RegulatoryCriterion {
 
-    /** Regulatory threshold: €100,000.00 direct economic loss. */
+    /** RTS Art. 9(6): EUR 100,000.00 in costs and losses. */
     public static final BigDecimal ECONOMIC_THRESHOLD_EUR = new BigDecimal("100000.00");
 
     /**
@@ -33,18 +35,23 @@ public class EconomicImpactCriterion implements RegulatoryCriterion {
      */
     @Override
     public String description() {
-        return "Direct financial impact or transaction volume exceeds €100,000";
+        return "Direct and indirect costs and losses exceed €100,000 (RTS Art. 7 / Art. 9(6))";
     }
 
     /**
-     * Evaluates whether direct economic losses exceed the &euro;100,000 statutory limit.
-     *
-     * @param request the incident intake request containing financial loss metrics
-     * @return {@code true} if {@link IncidentRequest#economicImpactAmount()} is strictly greater than &euro;100,000.00
+     * {@inheritDoc}
      */
     @Override
     public boolean isTriggered(IncidentRequest request) {
         return request.economicImpactAmount() != null
                 && request.economicImpactAmount().compareTo(ECONOMIC_THRESHOLD_EUR) > 0;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> missingFields(IncidentRequest request) {
+        return request.economicImpactAmount() == null ? List.of("economicImpactAmount") : List.of();
     }
 }

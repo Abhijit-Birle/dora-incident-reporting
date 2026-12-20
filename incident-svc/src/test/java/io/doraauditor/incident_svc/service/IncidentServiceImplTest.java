@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -26,6 +27,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -83,6 +85,33 @@ class IncidentServiceImplTest {
                 .build();
     }
 
+    private IncidentRequest createRequest(String eventId, Instant awarenessAt) {
+        return new IncidentRequest(
+                "DATADOG",
+                eventId,
+                awarenessAt,
+                awarenessAt,
+                "API Outage",
+                "details",
+                "payment-api",
+                "HIGH",
+                "s3://logs",
+                true,
+                150_000L,
+                15.0,
+                0.0,
+                0.0,
+                0.0,
+                180L,
+                150L,
+                BigDecimal.valueOf(200_000),
+                false,
+                false,
+                false,
+                1
+        );
+    }
+
     @Test
     @DisplayName("getIncident should return IncidentResponse when found")
     void getIncident_Success() {
@@ -135,12 +164,12 @@ class IncidentServiceImplTest {
     @DisplayName("transitionStatus should throw OptimisticLockingFailureException when version does not match")
     void transitionStatus_VersionMismatch() {
         UUID id = UUID.randomUUID();
-        Incident incident = createMockIncident(id, IncidentStatus.CLASSIFIED, 1L); // current version is 1
+        Incident incident = createMockIncident(id, IncidentStatus.CLASSIFIED, 1L);
         when(incidentRepository.findById(id)).thenReturn(Optional.of(incident));
 
         TransitionStatusRequest request = new TransitionStatusRequest(
                 IncidentStatus.DRAFTING,
-                0L, // stale client version 0
+                0L,
                 "AI copilot drafting requested",
                 "analyst-1"
         );
@@ -159,7 +188,6 @@ class IncidentServiceImplTest {
         Incident incident = createMockIncident(id, IncidentStatus.CLASSIFIED, 0L);
         when(incidentRepository.findById(id)).thenReturn(Optional.of(incident));
 
-        // CLASSIFIED directly to SUBMITTED is strictly forbidden by FSM
         TransitionStatusRequest request = new TransitionStatusRequest(
                 IncidentStatus.SUBMITTED,
                 0L,
@@ -195,25 +223,7 @@ class IncidentServiceImplTest {
     void processIncident_IdempotentReplay() throws Exception {
         String key = "key-123";
         Instant now = Instant.now();
-        IncidentRequest request = new IncidentRequest(
-                "DATADOG",
-                "evt-99",
-                now,
-                now,
-                "API Outage",
-                "details",
-                "payment-api",
-                "HIGH",
-                "s3://logs",
-                true,
-                150_000L,
-                15.0,
-                180L,
-                BigDecimal.valueOf(200_000),
-                false,
-                false,
-                1
-        );
+        IncidentRequest request = createRequest("evt-99", now);
 
         String jsonRequest = objectMapper.writeValueAsString(request);
         String expectedHash = io.doraauditor.incident_svc.util.HashUtils.computeSha256(jsonRequest);
@@ -227,6 +237,8 @@ class IncidentServiceImplTest {
                 "CLASSIFIED",
                 0L,
                 true,
+                false,
+                List.of(),
                 "major incident",
                 List.of(),
                 now,
@@ -260,34 +272,15 @@ class IncidentServiceImplTest {
     @DisplayName("processIncident should throw IdempotencyConflictException when key reused with different body")
     void processIncident_PayloadMismatch() {
         String key = "key-123";
-        Instant now = Instant.now();
-        IncidentRequest request = new IncidentRequest(
-                "DATADOG",
-                "evt-99",
-                now,
-                now,
-                "API Outage",
-                "details",
-                "payment-api",
-                "HIGH",
-                "s3://logs",
-                true,
-                150_000L,
-                15.0,
-                180L,
-                BigDecimal.valueOf(200_000),
-                false,
-                false,
-                1
-        );
+        IncidentRequest request = createRequest("evt-99", Instant.now());
 
         IdempotencyKeyRecord record = new IdempotencyKeyRecord(
                 key,
                 "DIFFERENT_HASH_1234567890abcdef",
                 201,
                 "{}",
-                now,
-                now.plusSeconds(86400)
+                Instant.now(),
+                Instant.now().plusSeconds(86400)
         );
 
         when(idempotencyKeyRepository.findById(key)).thenReturn(Optional.of(record));
@@ -297,5 +290,60 @@ class IncidentServiceImplTest {
                 .hasMessageContaining("previously used with a different request payload");
 
         verify(incidentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("processIncident should leave version null on new entity so Spring Data JPA calls persist()")
+    void processIncident_NewEntityLeavesVersionNullForJpaPersist() {
+        IncidentRequest request = createRequest("evt-new-1", Instant.now());
+
+        when(idempotencyKeyRepository.findById("key-new-1")).thenReturn(Optional.empty());
+        when(incidentRepository.findBySourceAndSourceEventId("DATADOG", "evt-new-1")).thenReturn(Optional.empty());
+        when(classificationEngine.evaluate(request))
+                .thenReturn(new ClassificationResult(true, "major", List.of("CRITICAL_SERVICE_AFFECTED"), false, List.of()));
+        when(incidentRepository.save(any(Incident.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        incidentService.processIncident("key-new-1", request);
+
+        ArgumentCaptor<Incident> captor = ArgumentCaptor.forClass(Incident.class);
+        verify(incidentRepository).save(captor.capture());
+        assertThat(captor.getValue().getVersion()).isNull();
+    }
+
+    @Test
+    @DisplayName("processIncident should use classifiedAt + 4h when classified > 24h after awareness (RTS 2025/301 Art. 5(2))")
+    void processIncident_LateClassificationUsesFourHoursFromClassification() {
+        Instant awarenessAt = Instant.now().minus(Duration.ofHours(30));
+        IncidentRequest request = createRequest("evt-late-1", awarenessAt);
+
+        when(idempotencyKeyRepository.findById("key-late-1")).thenReturn(Optional.empty());
+        when(incidentRepository.findBySourceAndSourceEventId("DATADOG", "evt-late-1")).thenReturn(Optional.empty());
+        when(classificationEngine.evaluate(request))
+                .thenReturn(new ClassificationResult(true, "major", List.of("CRITICAL_SERVICE_AFFECTED"), false, List.of()));
+        when(incidentRepository.save(any(Incident.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        IncidentResponse response = incidentService.processIncident("key-late-1", request);
+
+        assertThat(response.classificationDeadline())
+                .isEqualTo(response.classifiedAt().plus(Duration.ofHours(4)));
+        assertThat(response.deadlineCountdownMinutes()).isGreaterThan(0L);
+    }
+
+    @Test
+    @DisplayName("processIncident should cap deadline at awarenessAt + 24h when classified 22h after awareness (RTS 2025/301 Art. 5(1)(a))")
+    void processIncident_Within24HoursUsesMinOfFourHoursAndTwentyFourHours() {
+        Instant awarenessAt = Instant.now().minus(Duration.ofHours(22));
+        IncidentRequest request = createRequest("evt-cap-1", awarenessAt);
+
+        when(idempotencyKeyRepository.findById("key-cap-1")).thenReturn(Optional.empty());
+        when(incidentRepository.findBySourceAndSourceEventId("DATADOG", "evt-cap-1")).thenReturn(Optional.empty());
+        when(classificationEngine.evaluate(request))
+                .thenReturn(new ClassificationResult(true, "major", List.of("CRITICAL_SERVICE_AFFECTED"), false, List.of()));
+        when(incidentRepository.save(any(Incident.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        IncidentResponse response = incidentService.processIncident("key-cap-1", request);
+
+        assertThat(response.classificationDeadline())
+                .isEqualTo(awarenessAt.plus(Duration.ofHours(24)));
     }
 }
