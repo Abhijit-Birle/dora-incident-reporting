@@ -10,20 +10,21 @@ class IncidentProposal(BaseModel):
     """
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
+    # Every fact except the title is optional: None means "the alert does not say".
     # 1. Operation Metadata
     title: str = Field(description="Short summary of the incident")
-    service_id: str = Field(description="Identifier of the affected service or databases")
+    service_id: Optional[str] = Field(default=None, description="Identifier of the affected service or database, exactly as written in the alert")
     severity_hint: Optional[str] = Field(default=None, description="Reported severity, e.g. P1, P2, CRITICAL")
 
-    # 2. The 7 RTS (EU 2024/1772) Criteria
-    is_critical_service: bool = Field(description="Identify if the service is critical or not")
-    affected_clients_count: Optional[int] = Field(default=None, description="Number of unique clients affected. Never equate transaction/attempt counts with client count. Set to None if unknown.")
-    duration_minutes: Optional[int] = Field(default=None, description="Downtime or service degradation in integer minutes (e.g. '3 hours' -> 180).")
-    economic_impact_amount: Optional[float] = Field(default=None, description="Estimated direct financial loss or transaction amount in EUR as a raw number without currency symbols (e.g. '€450,000' -> 450000.0)")
-    data_integrity_impacted: bool = Field(default=False, description="Identifier if the data integrity is impacted or not")
-    reputational_impact: Optional[bool] = Field(default=False, description="Identifier for if the reputation impacted")
-    geographic_spread_count: int = Field(default=1, description="How many countries which has been affected")
-    affected_clients_percentage: Optional[float] = Field(default=None, description="Percentage of total client base affected (e.g., 10.5 for 10.5%), if explicitly stated.")
+    # 2. RTS (EU 2024/1772) facts
+    is_critical_service: Optional[bool] = Field(default=None, description="Whether the alert says the service is critical. Set to None if not stated.")
+    affected_clients_count: Optional[int] = Field(default=None, ge=0, description="Number of unique clients affected. Never equate transaction/attempt counts with client count. Set to None if unknown.")
+    duration_minutes: Optional[int] = Field(default=None, ge=0, description="Downtime or service degradation in integer minutes (e.g. '3 hours' -> 180).")
+    economic_impact_amount: Optional[float] = Field(default=None, ge=0, description="Costs and losses to the financial entity in EUR as a raw number (e.g. '€450,000 in losses' -> 450000.0). Never use transaction volume. Set to None if unknown or not in EUR.")
+    data_integrity_impacted: Optional[bool] = Field(default=None, description="Whether data was lost, corrupted or exposed. Set to None if not stated.")
+    reputational_impact: Optional[bool] = Field(default=None, description="Whether there was media coverage, repeated client complaints or regulatory attention. Set to None if not stated.")
+    geographic_spread_count: Optional[int] = Field(default=None, ge=0, description="Number of EU Member States affected. Set to None if not stated.")
+    affected_clients_percentage: Optional[float] = Field(default=None, ge=0, le=100, description="Percentage of total client base affected (e.g., 10.5 for 10.5%), if explicitly stated.")
 
     # 3. Model Reasoning (Crucial for auditability)
     extraction_reasoning: str = Field(default="", description="Explanation of how the metrics were extracted from the text")
