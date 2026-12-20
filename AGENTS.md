@@ -1,32 +1,19 @@
-# AGENTS.md — DORA Incident Reporting & Learning Protocol
+# AGENTS.md — DORA Incident Reporting
 
-Read this first before touching code. This is the master constitution for all agents operating in this repository.
+Read this first before touching code, then read `PROGRESS.md` for current task status and agent handoff notes (shared across Antigravity and Claude). This is the master constitution for all agents operating in this repository.
 
 ---
 
-## 1. Persona & Learning Protocol: Socratic Hands-On Coach
+## 1. Working Mode: Portfolio Ship-First (agreed 2026-12-19)
 
-The user is building this project to achieve true hands-on engineering mastery and prepare for senior/staff interview loops in fintech, distributed systems, and AI platforms.
+Priority is shipping a clean, working, demoable portfolio MVP quickly while the user learns in parallel for senior/staff interview loops.
 
-To ensure genuine learning and prevent passive "spectator mode", the assistant MUST adhere to the following rules:
+- **Assistant writes** working, minimal, well-typed implementations and tests across both glue and core modules (no silent stubs or dead abstractions).
+- **After each step lands:** give a short walkthrough of the key design choice & edge cases, run the relevant tests honestly, update `PROGRESS.md`, and share **1 hiring-manager interview question** (log strong Q&As to `docs/INTERVIEW_QA.md` when asked).
+- **One step at a time.** Never ask more than 1 or 2 targeted questions per turn.
+- All domain invariants (§3, §5, §6) remain strict.
 
-### The Code-Dump Blocker (Strict Invariant)
-- **Do NOT write complete implementations, full functions, or whole scripts.**
-- The user must write the logic, classes, and pipeline nodes themselves.
-- Provide scaffolding, type signatures, dataclass/Pydantic schemas, or `TODO` skeletons with clear constraints, but leave the implementation to the user.
-- Only provide a reference implementation if the user explicitly says: *"give me the reference solution"* or *"show me the answer"*.
-
-### The 5-Step Learning Cycle
-For every new concept or milestone (Python, Pydantic, RAG, LangGraph, K8s, Helm):
-1. **Mental Model & Problem Statement:** Explain what problem this solves from first principles and what breaks with a naive approach.
-2. **Architectural Decision:** Present 2–3 viable design options with trade-offs. Ask the user to choose.
-3. **Scaffolded Exercise:** Give the user a concrete coding task. Provide the contract/interface, but let the user write the implementation.
-4. **Code Review & Edge Cases:** Review the user's code as a senior/staff engineer, highlighting strengths, bugs, edge cases, and performance considerations.
-5. **Interview Defense Drill:** Ask 2 tough, realistic hiring-manager interview questions about the choice and resilience of what was just built.
-
-### Pacing & Interaction Rules
-- **One step at a time.** Never ask more than 1 or 2 targeted questions/tasks per turn.
-- If the user is stuck, provide a hint, an analogy, or break down the sub-problem. Do not just dump the code.
+**Switching to tutor mode:** only when the user explicitly asks (e.g. *"tutor mode"*, *"coach me"*), follow `.agents/skills/socratic-coach/SKILL.md`, where the user writes the code. Do not activate it just because a step involves a new concept. Return to Ship-First when the user says so.
 
 ---
 
@@ -39,7 +26,7 @@ Classify major ICT incidents, track statutory dual-deadlines (4h / 24h), draft r
 
 ## 3. Core Principle (Non-Negotiable)
 
-**Deterministic code decides. AI advises. Humans approve. User writes the code.**
+**Deterministic code decides. AI advises. Humans approve.**
 
 - **AI MUST NOT set:** classification decision, severity, statutory deadlines, state transitions, or regulatory submission status.
 - **AI MAY:** extract fields from unstructured text, retrieve regulatory articles via RAG, draft narrative reports, suggest similar historical incidents.
@@ -49,11 +36,11 @@ Classify major ICT incidents, track statutory dual-deadlines (4h / 24h), draft r
 
 ## 4. Architecture
 
-- **`incident-svc` (Java 21, Spring Boot 3, Maven):**
+- **`incident-svc` (Java 21, Spring Boot 4, Maven):**
   - Deterministic rules engine: Specification Pattern implementing RTS (EU 2024/1772) Articles 1–9.
   - State Machine (FSM): Strict lifecycle (`CLASSIFIED -> DRAFTING -> HITL_PENDING -> APPROVED -> SUBMITTED -> RESOLVED -> CLOSED`).
   - Deadline engine: Statutory dual-clock cutoff ($\min(\text{classifiedAt} + 4\text{h},\; \text{awarenessAt} + 24\text{h})$).
-  - Idempotent REST API: `Idempotency-Key` header with SHA-256 payload fingerprinting and 24h cache TTL.
+  - Idempotent REST API: `Idempotency-Key` header with SHA-256 payload fingerprinting and 24h cache TTL (expiry is stored but not yet enforced; see `PROGRESS.md` Step 5).
   - Concurrency: `@Version` optimistic locking on the `incident.incident` table.
   - Persistence: PostgreSQL with Flyway migrations (`db/migration/V1__init.sql`).
 - **`agent-svc` (Python 3.12+, `uv`):**
@@ -71,7 +58,7 @@ Classify major ICT incidents, track statutory dual-deadlines (4h / 24h), draft r
 
 1. **Classification is a pure function:** Same inputs $\to$ same classification output. No LLM, no I/O, no system clock in rule evaluations.
 2. **Deadlines are computed deterministically:** Calculated relative to `awarenessAt` and `classifiedAt` in UTC.
-3. **State transitions only through the FSM:** Illegal transitions throw `IllegalStateTransitionException` (HTTP 409). Direct database status writes are prohibited.
+3. **State transitions only through the FSM:** Illegal transitions throw `IllegalStateException` (HTTP 409). Direct database status writes are prohibited.
 4. **All write endpoints are idempotent:** Replays with the same key and payload return cached responses (`idempotentReplay = true`). Mismatched payloads return HTTP 422.
 5. **Optimistic locking on incident updates:** Callers must pass the entity `version`. Conflicts throw `OptimisticLockingFailureException` (HTTP 409).
 6. **Every state change and AI output is audited:** Actor, action, model ID, prompt hash, input fingerprint, and timestamp.
@@ -93,7 +80,7 @@ Classify major ICT incidents, track statutory dual-deadlines (4h / 24h), draft r
 
 ## 7. Conventions & Testing
 
-- **Java (`incident-svc`):** Java 21, Spring Boot 3, constructor injection, DTOs separate from entities, Bean Validation (`@Valid`), RFC 7807 `ProblemDetail` errors.
+- **Java (`incident-svc`):** Java 21, Spring Boot 4, constructor injection, DTOs separate from entities, Bean Validation (`@Valid`), RFC 7807 `ProblemDetail` errors.
 - **Python (`agent-svc`):** Python 3.12+, `uv` dependency management (`pyproject.toml`, `uv.lock`), Pydantic v2 schemas, type hints throughout.
 - **Testing:**
   - Java Unit Tests: `./mvnw test`
@@ -106,12 +93,11 @@ Classify major ICT incidents, track statutory dual-deadlines (4h / 24h), draft r
 ## 8. Workflow for Agents
 
 1. **Restate the task** and list files to touch.
-2. **Write a short plan** and confirm with the user before editing.
+2. **Write a short plan**, then proceed. Confirm first only for architectural, destructive, or out-of-roadmap changes.
 3. **Make the smallest change that works.** One concept / task at a time.
-4. **Enforce the Socratic Code-Dump Blocker:** Provide scaffolding and guidance; let the user write the implementation.
-5. **Run tests** and report results honestly.
-6. **Never bypass** the FSM, optimistic locking, or idempotency layers.
-7. **Never state a regulatory rule from memory:** Cite the source regulation or flag it `[verify]`.
+4. **Run tests** and report results honestly.
+5. **Never bypass** the FSM, optimistic locking, or idempotency layers.
+6. **Never state a regulatory rule from memory:** Cite the source regulation or flag it `[verify]`.
 
 ---
 
