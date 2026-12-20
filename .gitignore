@@ -22,3 +22,6 @@ __pycache__/
 skills.md
 *interview*
 design/
+
+# Local knowledge graph cache
+graphify-out/
